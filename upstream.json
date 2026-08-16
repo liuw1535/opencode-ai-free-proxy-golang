@@ -1,0 +1,5 @@
+{
+  "zenAuthToken": "public",
+  "chatUrl": "https://opencode.ai/zen/v1/chat/completions",
+  "modelsUrl": "https://opencode.ai/zen/v1/models"
+}
