@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"opencode-ai-free-proxy-golang/internal/httputil"
 	"opencode-ai-free-proxy-golang/internal/id"
 	"opencode-ai-free-proxy-golang/internal/models"
+	"opencode-ai-free-proxy-golang/internal/sse"
 	"opencode-ai-free-proxy-golang/internal/upstream"
 )
 
@@ -31,6 +33,20 @@ type errorDetail struct {
 
 type errorBody struct {
 	Error errorDetail `json:"error"`
+}
+
+// chatErrorDetail mirrors the 413 object literal: message, type, param,
+// code. It must be a separate type because the param key is REQUIRED as
+// JSON null — omitempty on a nil *string would drop the key entirely.
+type chatErrorDetail struct {
+	Message string  `json:"message"`
+	Type    string  `json:"type"`
+	Param   *string `json:"param"`
+	Code    string  `json:"code"`
+}
+
+type chatErrorBody struct {
+	Error chatErrorDetail `json:"error"`
 }
 
 // Server routes requests and owns the /v1/models cache. Cache fields are
@@ -200,23 +216,39 @@ func writeModelsOK(w http.ResponseWriter, body []byte) {
 	w.Write(body)
 }
 
-// handleChat forwards POST /v1/chat/completions verbatim: original body,
-// UpstreamHeaders + per-request x-opencode-request/x-opencode-session ids
-// + accept: */*; the upstream status, its Content-Type (when present) and
-// CORS go back with the raw body streamed through.
+// handleChat forwards POST /v1/chat/completions verbatim: the request body is
+// read under the MaxBodySizeMb cap (over-limit → 413), then POSTed to the
+// upstream with the opencode CLI headers plus per-request
+// x-opencode-request / x-opencode-session ids. The upstream status, its
+// Content-Type (when present) and CORS go back; the body is copied through —
+// raw for non-SSE responses, wrapped with SSE heartbeats when the upstream
+// streams text/event-stream and HeartbeatIntervalMs > 0 (F1/F2/F16).
 //
-// NOTE(T10): this is the basic forwarding shape. T10 will upgrade it to the
-// full-fidelity path: 413 body limit (ReadBodyWithLimit), SSE heartbeat
-// wrapping, gzip decompression/header stripping, and the exact 502 JSON.
+// Hop-by-hop headers are never copied or set: no Accept-Encoding is added by
+// us — Go's default transport advertises gzip itself and transparently
+// decompresses the response while stripping Content-Encoding and
+// Content-Length (F10). No Content-Encoding, no Content-Length on our side
+// either; when the upstream omits Content-Type, Go may sniff the body (F8).
+// client.Do failures (network-level) yield the 502 envelope (D10); a
+// non-2xx upstream status is a successful request and is streamed through
+// verbatim. All paths close the upstream body (F15/M3).
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		// A read failure here leaves nothing to forward; respond like the
-		// upstream-failure path (T10 owns the exact envelope).
-		httputil.JSONResponse(w, http.StatusBadGateway, errorBody{
-			Error: errorDetail{
-				Message: "Upstream request failed: " + err.Error(),
-				Type:    "upstream_error",
+	maxBodyBytes := int64(s.local.MaxBodySizeMb) * 1024 * 1024
+
+	body, ok := httputil.ReadBodyWithLimit(r, maxBodyBytes)
+	if !ok {
+		// Over the cap (Content-Length precheck short-circuits without
+		// touching the body, or the read limit tripped). Release the body
+		// before responding (M7).
+		r.Body.Close()
+		httputil.JSONResponse(w, http.StatusRequestEntityTooLarge, chatErrorBody{
+			Error: chatErrorDetail{
+				Message: fmt.Sprintf(
+					"Request body exceeds the maximum allowed size of %d MB",
+					s.local.MaxBodySizeMb),
+				Type:  "invalid_request_error",
+				Param: nil, // marshals as JSON null
+				Code:  "request_too_large",
 			},
 		})
 		return
@@ -240,6 +272,8 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	upstreamRes, err := s.client.Do(req)
 	if err != nil {
+		// Go-native error text (D10): the upstream was unreachable or the
+		// transport failed — this is the only 502 path.
 		httputil.JSONResponse(w, http.StatusBadGateway, errorBody{
 			Error: errorDetail{
 				Message: "Upstream request failed: " + err.Error(),
@@ -248,17 +282,41 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// Every path closes the upstream body (F15/M3); both Heartbeat and
+	// io.Copy return only once the read loop has converged.
 	defer upstreamRes.Body.Close()
+
+	// Entry assertion (F1): net/http response writers and
+	// httptest.ResponseRecorder always implement Flusher; if one ever
+	// didn't, fail with 500 instead of panicking.
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		httputil.JSONResponse(w, http.StatusInternalServerError, errorBody{
+			Error: errorDetail{
+				Message: "Response writer does not support flushing",
+				Type:    "server_error",
+			},
+		})
+		return
+	}
+
+	ct := upstreamRes.Header.Get("Content-Type")
+	isSse := strings.Contains(ct, "text/event-stream") &&
+		upstreamRes.Body != nil && s.local.HeartbeatIntervalMs > 0
 
 	h := w.Header()
 	for k, vv := range httputil.CORSHeaders() {
 		h[k] = vv
 	}
-	if ct := upstreamRes.Header.Get("Content-Type"); ct != "" {
+	if ct != "" {
 		h.Set("Content-Type", ct)
 	}
-	// No Content-Length on purpose: neither upstream Content-Length nor a
-	// computed one. Do not set Content-Encoding either (T10/F8/F10).
+
 	w.WriteHeader(upstreamRes.StatusCode)
+	if isSse {
+		sse.Heartbeat(r.Context(), w, flusher.Flush, upstreamRes.Body,
+			time.Duration(s.local.HeartbeatIntervalMs)*time.Millisecond)
+		return
+	}
 	io.Copy(w, upstreamRes.Body)
 }

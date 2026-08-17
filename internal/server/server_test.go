@@ -1,11 +1,13 @@
 package server
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -47,7 +49,7 @@ func launch(t *testing.T, upstreamStatus func() int, requestLog *[]*http.Request
 		w.Write([]byte(modelsPayload))
 	}))
 	srv := NewServer(
-		config.LocalConfig{ApiKey: "", ModelsCacheTtlMs: 60000},
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ModelsUrl: fake.URL + "/v1/models"},
 	)
 	return srv, fake
@@ -318,7 +320,7 @@ func keyed(t *testing.T) (*Server, *httptest.Server) {
 		w.Write([]byte(modelsPayload))
 	}))
 	srv := NewServer(
-		config.LocalConfig{ApiKey: "secret", ModelsCacheTtlMs: 60000},
+		config.LocalConfig{ApiKey: "secret", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ModelsUrl: fake.URL + "/v1/models"},
 	)
 	return srv, fake
@@ -398,7 +400,7 @@ func TestChatForwardBasic(t *testing.T) {
 	defer fake.Close()
 
 	srv := NewServer(
-		config.LocalConfig{ApiKey: "", ModelsCacheTtlMs: 60000},
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
 	)
 
@@ -432,6 +434,15 @@ func TestChatForwardBasic(t *testing.T) {
 	if v := got.Header.Get("Authorization"); v != "Bearer "+zenToken {
 		t.Errorf("authorization = %q, want %q", v, "Bearer "+zenToken)
 	}
+	if v := got.Header.Get("User-Agent"); v != upstream.UserAgent {
+		t.Errorf("user-agent = %q, want %q", v, upstream.UserAgent)
+	}
+	if v := got.Header.Get("X-Opencode-Client"); v != "cli" {
+		t.Errorf("x-opencode-client = %q, want cli", v)
+	}
+	if v := got.Header.Get("X-Opencode-Project"); v != "global" {
+		t.Errorf("x-opencode-project = %q, want global", v)
+	}
 	if v := got.Header.Get("Accept"); v != "*/*" {
 		t.Errorf("accept = %q, want */*", v)
 	}
@@ -451,4 +462,270 @@ func TestChatForwardBasic(t *testing.T) {
 	if string(upstreamGotBody) != payload {
 		t.Errorf("upstream body = %q, want verbatim %q", string(upstreamGotBody), payload)
 	}
+}
+
+// want413Body is the exact source-verbatim over-limit payload; param must be
+// JSON null (a nil *string marshals as null, never omitted).
+const want413Body = `{"error":{"message":"Request body exceeds the maximum allowed size of 100 MB","type":"invalid_request_error","param":null,"code":"request_too_large"}}`
+
+// TestChat413ContentLengthOverLimit: Content-Length beyond MaxBodySizeMb
+// short-circuits inside ReadBodyWithLimit (body untouched) straight into the
+// fixed 413 JSON with param: null.
+func TestChat413ContentLengthOverLimit(t *testing.T) {
+	srv := NewServer(
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
+		config.UpstreamConfig{ZenAuthToken: zenToken},
+	)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"small":true}`))
+	req.ContentLength = 100*1024*1024 + 1 // bigger than the cap, no real body needed
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413, got %d (body %q)", rec.Code, rec.Body.String())
+	}
+	if body := rec.Body.String(); body != want413Body {
+		t.Errorf("413 body = %q, want %q", body, want413Body)
+	}
+	var parsed struct {
+		Error struct {
+			Param any `json:"param"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("413 body is not valid JSON: %v", err)
+	}
+	if parsed.Error.Param != nil {
+		t.Errorf("param must be JSON null, got %v", parsed.Error.Param)
+	}
+	assertCORS(t, rec.Header())
+}
+
+// TestChatSseHeartbeatAfterData: the fake upstream streams text/event-stream
+// with an idle gap > the 10ms heartbeat interval — the recorder must see
+// data first, then ": ping\n\n", then more data (channel + 1s guard), and
+// the Heartbeat read goroutine must converge back to the baseline count.
+func TestChatSseHeartbeatAfterData(t *testing.T) {
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		fl := w.(http.Flusher)
+		io.WriteString(w, "data: a\n\n")
+		fl.Flush()
+		time.Sleep(50 * time.Millisecond) // idle >> 10ms interval → pings fire
+		io.WriteString(w, "data: b\n\n")
+		fl.Flush()
+	}))
+	defer fake.Close()
+
+	srv := NewServer(
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000, HeartbeatIntervalMs: 10},
+		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
+	)
+
+	baseline := runtime.NumGoroutine()
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		srv.ServeHTTP(rec, req)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(1 * time.Second):
+		t.Fatal("SSE chat handler must finish once the upstream stream closes (1s guard)")
+	}
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (body %q)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != "text/event-stream" {
+		t.Errorf("content-type = %q, want text/event-stream", got)
+	}
+	assertCORS(t, rec.Header())
+
+	body := rec.Body.String()
+	iA := strings.Index(body, "data: a\n\n")
+	iPing := strings.Index(body, ": ping\n\n")
+	iB := strings.Index(body, "data: b\n\n")
+	if iA < 0 || iPing < 0 || iB < 0 {
+		t.Fatalf("body missing markers (data / ping / data), got %q", body)
+	}
+	if !(iA < iPing && iPing < iB) {
+		t.Fatalf("expected data before ping before data, got %q", body)
+	}
+
+	// Goroutine convergence (race-free substitute on android/arm64): the
+	// Heartbeat reader loop must be gone once the stream ended. Drop the
+	// transport's idle keep-alive conn first so its persistConn machinery
+	// (client readLoop + server conn goroutine) doesn't pollute the count —
+	// Heartbeat's own readLoop (T8) has already converged by now.
+	srv.client.CloseIdleConnections()
+	deadline := time.Now().Add(1 * time.Second)
+	for time.Now().Before(deadline) {
+		if runtime.NumGoroutine() <= baseline {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("goroutines did not converge back to baseline %d (now %d)",
+		baseline, runtime.NumGoroutine())
+}
+
+// TestChatGzipDecompressed: the fake upstream serves a gzipped body with
+// Content-Encoding: gzip. Go's default transport (Accept-Encoding added by
+// itself, F10) must decompress transparently and strip
+// content-encoding/content-length — the recorder must receive plain text
+// and neither header.
+func TestChatGzipDecompressed(t *testing.T) {
+	gotAcceptEncoding := make(chan string, 1)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAcceptEncoding <- r.Header.Get("Accept-Encoding")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		gz.Write([]byte(`{"compressed":true,"n":1}`))
+		gz.Close()
+	}))
+	defer fake.Close()
+
+	srv := NewServer(
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
+		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
+	)
+
+	rec := do(t, srv, http.MethodPost, "/v1/chat/completions")
+
+	// If the transport has decompressed transparently, the response is the
+	// plain upstream text with no encoding/length headers on our side.
+	if got := rec.Body.String(); got != `{"compressed":true,"n":1}` {
+		t.Errorf("body = %q, want the decompressed upstream text", got)
+	}
+	if v := rec.Header().Get("Content-Encoding"); v != "" {
+		t.Errorf("content-encoding must not be copied, got %q", v)
+	}
+	if v := rec.Header().Get("Content-Length"); v != "" {
+		t.Errorf("content-length must not be copied, got %q", v)
+	}
+	assertCORS(t, rec.Header())
+
+	select {
+	case v := <-gotAcceptEncoding:
+		if !strings.Contains(v, "gzip") {
+			t.Errorf("transport must advertise Accept-Encoding: gzip, got %q", v)
+		}
+	default:
+		t.Error("fake upstream never saw the request")
+	}
+}
+
+// TestChatUpstreamStatusPassthrough: a non-2xx upstream is a SUCCESSFUL
+// request — its status and body are streamed through verbatim (source
+// chat.ts line 80: status: upstreamRes.status). The 502 envelope is reserved
+// for transport-level failures only (test below).
+func TestChatUpstreamStatusPassthrough(t *testing.T) {
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"error":{"message":"upstream exploded"}}`))
+	}))
+	defer fake.Close()
+
+	srv := NewServer(
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
+		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
+	)
+
+	rec := do(t, srv, http.MethodPost, "/v1/chat/completions")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("upstream 500 must be copied verbatim, got %d (body %q)",
+			rec.Code, rec.Body.String())
+	}
+	if got := rec.Body.String(); got != `{"error":{"message":"upstream exploded"}}` {
+		t.Errorf("body = %q, want the upstream error body verbatim", got)
+	}
+	if strings.Contains(rec.Body.String(), "upstream_error") {
+		t.Error("non-2xx upstream must NOT be wrapped in the 502 envelope (1:1 parity)")
+	}
+	assertCORS(t, rec.Header())
+}
+
+// TestChatNonSseIoCopyNoPing: a plain application/json upstream with a
+// heartbeat interval configured must be a pure io.Copy — no ": ping" ever.
+func TestChatNonSseIoCopyNoPing(t *testing.T) {
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"x-1"}`))
+	}))
+	defer fake.Close()
+
+	srv := NewServer(
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000, HeartbeatIntervalMs: 10},
+		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
+	)
+
+	rec := do(t, srv, http.MethodPost, "/v1/chat/completions")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (body %q)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Body.String(); got != `{"id":"x-1"}` {
+		t.Errorf("body = %q, want the raw upstream text", got)
+	}
+	if strings.Contains(rec.Body.String(), ": ping") {
+		t.Error("non-SSE responses must never carry heartbeats")
+	}
+	assertCORS(t, rec.Header())
+}
+
+// TestChatSseWithoutHeartbeatInterval: even with an SSE content-type, a zero
+// HeartbeatIntervalMs disables the wrapper — plain io.Copy, no ping.
+func TestChatSseWithoutHeartbeatInterval(t *testing.T) {
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("data: c\n\n"))
+	}))
+	defer fake.Close()
+
+	srv := NewServer(
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000, HeartbeatIntervalMs: 0},
+		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
+	)
+
+	rec := do(t, srv, http.MethodPost, "/v1/chat/completions")
+	if got := rec.Body.String(); got != "data: c\n\n" {
+		t.Errorf("body = %q, want the raw SSE text with no injected ping", got)
+	}
+	if strings.Contains(rec.Body.String(), ": ping") {
+		t.Error("HeartbeatIntervalMs=0 must disable heartbeats")
+	}
+}
+
+// TestChatUpstreamClosed502: a transport-level failure (upstream already
+// closed) yields the exact 502 envelope with the Go-native error text
+// (D10) and type upstream_error.
+func TestChatUpstreamClosed502(t *testing.T) {
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	chatURL := fake.URL + "/v1/chat/completions"
+	fake.Close()
+
+	srv := NewServer(
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
+		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: chatURL},
+	)
+
+	rec := do(t, srv, http.MethodPost, "/v1/chat/completions")
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d (body %q)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.HasPrefix(body, `{"error":{"message":"Upstream request failed: `) {
+		t.Errorf("502 body must carry the Go-native error text, got %q", body)
+	}
+	if !strings.Contains(body, "upstream_error") {
+		t.Errorf("502 body must carry type upstream_error, got %q", body)
+	}
+	assertCORS(t, rec.Header())
 }
