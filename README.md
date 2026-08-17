@@ -24,6 +24,9 @@ go build -o opencode-proxy ./cmd/opencode-proxy
 
 # 运行全部测试
 go test ./...
+
+# 端到端冒烟测试
+bash tests/smoke.sh
 ```
 
 启动后默认监听 `http://0.0.0.0:3000`。
@@ -107,7 +110,8 @@ API Key:   （留空，或填 config.json 中设置的 apiKey）
 ├── internal/sse/                     # SSE 心跳
 ├── internal/server/                  # 路由 + /v1/models 代理 + TTL 缓存 + /v1/chat/completions 透传
 ├── internal/lifecycle/               # 端口冲突诊断与提示 / 优雅关闭
-└── scripts/smoke.sh                  # 冒烟测试（构建 + 启动 + HTTP 断言 + 优雅关闭/端口冲突）
+├── tests/{auth,config,httputil,id,lifecycle,models,server,sse,upstream}/   # 外部测试包（9 个）
+└── tests/smoke.sh                     # 冒烟测试（构建 + 启动 + HTTP 断言 + 优雅关闭/端口冲突）
 ```
 
 ## 行为说明
