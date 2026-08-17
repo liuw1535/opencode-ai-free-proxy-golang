@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# scripts/smoke.sh — end-to-end smoke test for the Go port of
-# opencode-ai-free-proxy. Run from the repo root: bash scripts/smoke.sh
+# tests/smoke.sh - end-to-end smoke test
+# Run from the repo root: bash tests/smoke.sh
 #
 # Steps: build → start on a random high port → startup-log + HTTP asserts
 # (OPTIONS 204 / wrong-key 401 / unknown-path 404) → same-port conflict
 # (exit 1 + 端口已占用 diagnostic) → SIGTERM graceful shutdown (exit 0 +
 # drain logs) → invalid config.json (exit 1 + 启动失败).
 #
-# Pure bash + curl + go; no lsof/fuser dependency (Termux has neither).
+# pure bash+curl+go; no lsof/fuser dependency (some Termux installs lack them; port diagnostics fall back to generic checks)
 set -e
 
 BIN="$PWD/opencode-proxy"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d "${PWD}/.test-tmp.XXXXXX" 2>/dev/null)" || { TMP="${PWD}/.test-tmp.$$"; mkdir -p "$TMP"; }
 API_KEY="smoke-test-key"
 PID=""
 PID2=""
 
+# SAFETY: kill ONLY processes THIS script started ($PID/$PID2 are set from $! of our own subshells). NEVER pkill/fuser -k/killall; occupying processes on a busy port are skipped via retry, never killed.
 cleanup() {
   for p in "$PID" "$PID2"; do
     if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
@@ -23,7 +24,7 @@ cleanup() {
       wait "$p" 2>/dev/null || true
     fi
   done
-  rm -rf "$TMP"
+  case "$TMP" in "${PWD}"/.test-tmp.*) rm -rf "$TMP" ;; *) : ;; esac
 }
 trap cleanup EXIT
 
