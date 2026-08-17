@@ -465,6 +465,101 @@ func TestChatForwardBasic(t *testing.T) {
 	}
 }
 
+// TestChatForwardSanitizesDeveloperRole: a message with the out-of-whitelist
+// "developer" role reaches the upstream rewritten to "system", while the
+// whitelisted roles and the rest of the body survive unchanged.
+func TestChatForwardSanitizesDeveloperRole(t *testing.T) {
+	var upstreamGotBody []byte
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamGotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"zen-reply","ok":true}`))
+	}))
+	defer fake.Close()
+
+	srv := server.NewServer(
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
+		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
+	)
+
+	payload := `{"model":"deepseek-v4-flash-free","stream":false,"messages":[` +
+		`{"role":"developer","content":"plan"}` +
+		`,{"role":"user","content":"hello"}` +
+		`,{"role":"assistant","content":"world"}` +
+		`,{"role":"system","content":"sys"}` +
+		`,{"role":"tool","tool_call_id":"t1","content":"result"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(payload))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (body %q)", rec.Code, rec.Body.String())
+	}
+
+	var got struct {
+		Model    string `json:"model"`
+		Stream   bool   `json:"stream"`
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(upstreamGotBody, &got); err != nil {
+		t.Fatalf("upstream body is not valid JSON: %v\nbody: %s", err, upstreamGotBody)
+	}
+	if got.Model != "deepseek-v4-flash-free" {
+		t.Errorf("model = %q, want deepseek-v4-flash-free", got.Model)
+	}
+	if got.Stream {
+		t.Errorf("stream = true, want false (other fields must survive)")
+	}
+	if len(got.Messages) != 5 {
+		t.Fatalf("messages count = %d, want 5", len(got.Messages))
+	}
+	wantRoles := []string{"system", "user", "assistant", "system", "tool"}
+	for i, want := range wantRoles {
+		if got.Messages[i].Role != want {
+			t.Errorf("messages[%d].role = %q, want %q", i, got.Messages[i].Role, want)
+		}
+	}
+	if got.Messages[0].Content != "plan" {
+		t.Errorf("developer message content = %q, want %q (rewrite must not touch content)", got.Messages[0].Content, "plan")
+	}
+}
+
+// TestChatForwardKeepsAllowedRolesVerbatim: a body whose roles are all inside
+// the whitelist is forwarded byte-identical (no re-marshaling on the hot path).
+func TestChatForwardKeepsAllowedRolesVerbatim(t *testing.T) {
+	var upstreamGotBody []byte
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamGotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{}`))
+	}))
+	defer fake.Close()
+
+	srv := server.NewServer(
+		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
+		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
+	)
+
+	payload := `{"model":"deepseek-v4-flash-free","messages":[` +
+		`{"role":"user","content":"hello"}` +
+		`,{"role":"assistant","content":"world"}` +
+		`,{"role":"system","content":"sys"}` +
+		`,{"role":"tool","tool_call_id":"t1","content":"result"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(payload))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (body %q)", rec.Code, rec.Body.String())
+	}
+	if string(upstreamGotBody) != payload {
+		t.Errorf("upstream body = %q, want verbatim %q", string(upstreamGotBody), payload)
+	}
+}
+
 // want413Body is the exact source-verbatim over-limit payload; param must be
 // JSON null (a nil *string marshals as null, never omitted).
 const want413Body = `{"error":{"message":"Request body exceeds the maximum allowed size of 100 MB","type":"invalid_request_error","param":null,"code":"request_too_large"}}`

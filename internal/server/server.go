@@ -257,6 +257,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Rewrite out-of-whitelist message roles (e.g. "developer") to "system"
+	// before forwarding; bodies whose roles are all allowed pass through
+	// verbatim.
+	body = sanitizeMessageRoles(body)
+
 	req, err := http.NewRequest(http.MethodPost, s.upstream.ChatUrl, bytes.NewReader(body))
 	if err != nil {
 		httputil.JSONResponse(w, http.StatusBadGateway, errorBody{
