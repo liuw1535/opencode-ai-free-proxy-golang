@@ -1,4 +1,4 @@
-package server
+package server_test
 
 import (
 	"compress/gzip"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"opencode-ai-free-proxy-golang/internal/config"
+	"opencode-ai-free-proxy-golang/internal/server"
 	"opencode-ai-free-proxy-golang/internal/upstream"
 )
 
@@ -31,7 +32,7 @@ const want503Body = `{"error":{"message":"Server is shutting down","type":"serve
 
 // launch launches a fake upstream that serves modelsPayload and returns the
 // server, the fake (with its request log), and a done func to clean up.
-func launch(t *testing.T, upstreamStatus func() int, requestLog *[]*http.Request) (*Server, *httptest.Server) {
+func launch(t *testing.T, upstreamStatus func() int, requestLog *[]*http.Request) (*server.Server, *httptest.Server) {
 	t.Helper()
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if requestLog != nil {
@@ -48,14 +49,14 @@ func launch(t *testing.T, upstreamStatus func() int, requestLog *[]*http.Request
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(modelsPayload))
 	}))
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ModelsUrl: fake.URL + "/v1/models"},
 	)
 	return srv, fake
 }
 
-func do(t *testing.T, srv *Server, method, path string) *httptest.ResponseRecorder {
+func do(t *testing.T, srv *server.Server, method, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, nil)
 	rec := httptest.NewRecorder()
@@ -221,7 +222,7 @@ func TestModelsTtlExpiryRefetches(t *testing.T) {
 	}))
 	defer fake.Close()
 
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "", ModelsCacheTtlMs: 1},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ModelsUrl: fake.URL + "/v1/models"},
 	)
@@ -313,13 +314,13 @@ func TestShuttingDown503(t *testing.T) {
 	assertCORS(t, rec.Header())
 }
 
-func keyed(t *testing.T) (*Server, *httptest.Server) {
+func keyed(t *testing.T) (*server.Server, *httptest.Server) {
 	t.Helper()
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(modelsPayload))
 	}))
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "secret", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ModelsUrl: fake.URL + "/v1/models"},
 	)
@@ -399,7 +400,7 @@ func TestChatForwardBasic(t *testing.T) {
 	}))
 	defer fake.Close()
 
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
 	)
@@ -472,7 +473,7 @@ const want413Body = `{"error":{"message":"Request body exceeds the maximum allow
 // short-circuits inside ReadBodyWithLimit (body untouched) straight into the
 // fixed 413 JSON with param: null.
 func TestChat413ContentLengthOverLimit(t *testing.T) {
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
 		config.UpstreamConfig{ZenAuthToken: zenToken},
 	)
@@ -519,7 +520,7 @@ func TestChatSseHeartbeatAfterData(t *testing.T) {
 	}))
 	defer fake.Close()
 
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000, HeartbeatIntervalMs: 10},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
 	)
@@ -563,7 +564,7 @@ func TestChatSseHeartbeatAfterData(t *testing.T) {
 	// transport's idle keep-alive conn first so its persistConn machinery
 	// (client readLoop + server conn goroutine) doesn't pollute the count —
 	// Heartbeat's own readLoop (T8) has already converged by now.
-	srv.client.CloseIdleConnections()
+	srv.CloseIdleConnections()
 	deadline := time.Now().Add(1 * time.Second)
 	for time.Now().Before(deadline) {
 		if runtime.NumGoroutine() <= baseline {
@@ -592,7 +593,7 @@ func TestChatGzipDecompressed(t *testing.T) {
 	}))
 	defer fake.Close()
 
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
 	)
@@ -634,7 +635,7 @@ func TestChatUpstreamStatusPassthrough(t *testing.T) {
 	}))
 	defer fake.Close()
 
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
 	)
@@ -662,7 +663,7 @@ func TestChatNonSseIoCopyNoPing(t *testing.T) {
 	}))
 	defer fake.Close()
 
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000, HeartbeatIntervalMs: 10},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
 	)
@@ -689,7 +690,7 @@ func TestChatSseWithoutHeartbeatInterval(t *testing.T) {
 	}))
 	defer fake.Close()
 
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000, HeartbeatIntervalMs: 0},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: fake.URL + "/v1/chat/completions"},
 	)
@@ -711,7 +712,7 @@ func TestChatUpstreamClosed502(t *testing.T) {
 	chatURL := fake.URL + "/v1/chat/completions"
 	fake.Close()
 
-	srv := NewServer(
+	srv := server.NewServer(
 		config.LocalConfig{ApiKey: "", MaxBodySizeMb: 100, ModelsCacheTtlMs: 60000},
 		config.UpstreamConfig{ZenAuthToken: zenToken, ChatUrl: chatURL},
 	)

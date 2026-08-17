@@ -1,8 +1,10 @@
-package id
+package id_test
 
 import (
 	"regexp"
 	"testing"
+
+	"opencode-ai-free-proxy-golang/internal/id"
 )
 
 var idRe = regexp.MustCompile(`^(msg|ses)_[0-9a-zA-Z]{24}$`)
@@ -19,24 +21,24 @@ func inCharset(c byte) bool {
 }
 
 func TestGenerateIDMsgPrefix(t *testing.T) {
-	got := GenerateID("msg")
+	got := id.GenerateID("msg")
 	if !idRe.MatchString(got) {
 		t.Fatalf("GenerateID(\"msg\") = %q, want match %v", got, idRe)
 	}
 }
 
 func TestGenerateIDSesPrefix(t *testing.T) {
-	got := GenerateID("ses")
+	got := id.GenerateID("ses")
 	if !idRe.MatchString(got) {
 		t.Fatalf("GenerateID(\"ses\") = %q, want match %v", got, idRe)
 	}
 }
 
 func TestGenerateIDTwoCallsDiffer(t *testing.T) {
-	if GenerateID("msg") == GenerateID("msg") {
+	if id.GenerateID("msg") == id.GenerateID("msg") {
 		t.Fatal("two GenerateID(\"msg\") calls produced identical IDs")
 	}
-	if GenerateID("ses") == GenerateID("ses") {
+	if id.GenerateID("ses") == id.GenerateID("ses") {
 		t.Fatal("two GenerateID(\"ses\") calls produced identical IDs")
 	}
 }
@@ -51,7 +53,7 @@ func TestGenerateIDNoCollisionsAndCharset(t *testing.T) {
 	charSeen := make(map[byte]bool)
 	const bodyOffset = len("msg_")
 	for i := 0; i < n; i++ {
-		got := GenerateID("msg")
+		got := id.GenerateID("msg")
 		if !idRe.MatchString(got) {
 			t.Fatalf("GenerateID output %q does not match %v", got, idRe)
 		}

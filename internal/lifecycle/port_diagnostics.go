@@ -54,10 +54,10 @@ func IsPermissionError(err error) bool {
 	return permissionRe.MatchString(err.Error())
 }
 
-// parseLsofOutput parses `lsof -Fpc` output: p-prefixed PID lines, c-prefixed
+// ParseLsofOutput parses `lsof -Fpc` output: p-prefixed PID lines, c-prefixed
 // command lines, n-prefixed name/detail lines. An occupant is emitted when an
 // n line follows a valid (positive) PID. Pure function for unit tests.
-func parseLsofOutput(data []byte) []Occupant {
+func ParseLsofOutput(data []byte) []Occupant {
 	var occupants []Occupant
 	var pid int
 	var name string
@@ -77,9 +77,9 @@ func parseLsofOutput(data []byte) []Occupant {
 	return occupants
 }
 
-// parseFuserOutput parses `fuser <port>/tcp` output: all digit sequences are
+// ParseFuserOutput parses `fuser <port>/tcp` output: all digit sequences are
 // PIDs, deduplicated. Pure function for unit tests.
-func parseFuserOutput(data []byte) []Occupant {
+func ParseFuserOutput(data []byte) []Occupant {
 	seen := make(map[string]bool)
 	var occupants []Occupant
 	for _, pid := range digitRe.FindAllString(string(data), -1) {
@@ -92,9 +92,9 @@ func parseFuserOutput(data []byte) []Occupant {
 	return occupants
 }
 
-// dedupOccupants removes entries sharing the same PID+Name key, mirroring the
+// DedupOccupants removes entries sharing the same PID+Name key, mirroring the
 // source's final filter (lsof reports one entry per open file).
-func dedupOccupants(occupants []Occupant) []Occupant {
+func DedupOccupants(occupants []Occupant) []Occupant {
 	seen := make(map[string]bool, len(occupants))
 	out := make([]Occupant, 0, len(occupants))
 	for _, occ := range occupants {
@@ -120,14 +120,14 @@ func FindPortOccupants(port int) []Occupant {
 
 	out, err := exec.Command("lsof", "-nP", "-Fpc", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN").Output()
 	if err == nil {
-		return dedupOccupants(parseLsofOutput(out))
+		return DedupOccupants(ParseLsofOutput(out))
 	}
 
 	fout, err := exec.Command("fuser", fmt.Sprintf("%d/tcp", port)).Output()
 	if err != nil {
 		return nil
 	}
-	return dedupOccupants(parseFuserOutput(fout))
+	return DedupOccupants(ParseFuserOutput(fout))
 }
 
 // findPortOccupantsWindows resolves listeners via `netstat -ano` and image

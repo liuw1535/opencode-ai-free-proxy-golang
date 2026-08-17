@@ -1,9 +1,11 @@
-package auth
+package auth_test
 
 import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"opencode-ai-free-proxy-golang/internal/auth"
 )
 
 // want401Body is the authoritative 401 payload, asserted byte for byte.
@@ -12,7 +14,7 @@ const want401Body = `{"error":{"message":"Invalid API key provided","type":"inva
 func TestEmptyAPIKeyDisablesAuthEntirely(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	rec := httptest.NewRecorder()
-	if !RequireAuth(rec, req, "") {
+	if !auth.RequireAuth(rec, req, "") {
 		t.Fatal("empty apiKey must disable auth (requireAuth returns null)")
 	}
 	if rec.Code != http.StatusOK {
@@ -31,7 +33,7 @@ func TestExactBearerMatchIsAuthorized(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req.Header.Set("authorization", "Bearer secret")
 	rec := httptest.NewRecorder()
-	if !RequireAuth(rec, req, "secret") {
+	if !auth.RequireAuth(rec, req, "secret") {
 		t.Fatal("exact `Bearer secret` with apiKey `secret` must be authorized")
 	}
 	if rec.Body.Len() != 0 {
@@ -42,7 +44,7 @@ func TestExactBearerMatchIsAuthorized(t *testing.T) {
 func TestMissingAuthorizationHeaderYields401(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	rec := httptest.NewRecorder()
-	if RequireAuth(rec, req, "secret") {
+	if auth.RequireAuth(rec, req, "secret") {
 		t.Fatal("missing authorization header must yield 401")
 	}
 	if rec.Code != http.StatusUnauthorized {
@@ -54,7 +56,7 @@ func TestWrongKeyYields401(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer wrong")
 	rec := httptest.NewRecorder()
-	if RequireAuth(rec, req, "secret") {
+	if auth.RequireAuth(rec, req, "secret") {
 		t.Fatal("wrong key must yield 401")
 	}
 	if rec.Code != http.StatusUnauthorized {
@@ -66,7 +68,7 @@ func Test401ResponseCarriesOpenAIStyleErrorJSON(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer wrong")
 	rec := httptest.NewRecorder()
-	if RequireAuth(rec, req, "secret") {
+	if auth.RequireAuth(rec, req, "secret") {
 		t.Fatal("wrong key must yield 401")
 	}
 

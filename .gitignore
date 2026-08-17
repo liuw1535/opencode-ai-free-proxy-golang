@@ -1,3 +1,4 @@
 /opencode-proxy
 *.log
 .omo
+/.test-tmp.*/

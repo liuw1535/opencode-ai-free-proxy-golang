@@ -1,4 +1,4 @@
-package config
+package config_test
 
 import (
 	"os"
@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"opencode-ai-free-proxy-golang/internal/config"
 )
 
 // writeFile writes content to path, failing the test on error.
@@ -18,11 +20,11 @@ func writeFile(t *testing.T, path, content string) {
 
 // loadWithWarns runs LoadConfig with a collecting Warn func and returns
 // the merged configs plus all emitted warnings.
-func loadWithWarns(t *testing.T, opts LoadOptions) (LocalConfig, UpstreamConfig, []string) {
+func loadWithWarns(t *testing.T, opts config.LoadOptions) (config.LocalConfig, config.UpstreamConfig, []string) {
 	t.Helper()
 	var warns []string
 	opts.Warn = func(msg string) { warns = append(warns, msg) }
-	local, upstream, err := LoadConfig(opts)
+	local, upstream, err := config.LoadConfig(opts)
 	if err != nil {
 		t.Fatalf("LoadConfig: unexpected error: %v", err)
 	}
@@ -40,16 +42,16 @@ func testPaths(t *testing.T) (string, string) {
 // ① 无文件无 env → 全部默认值，不抛错
 func TestLoadDefaults_NoFilesNoEnv(t *testing.T) {
 	localPath, upstreamPath := testPaths(t)
-	local, upstream, warns := loadWithWarns(t, LoadOptions{
+	local, upstream, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath:    localPath,
 		UpstreamPath: upstreamPath,
 		Env:          map[string]string{},
 	})
-	if !reflect.DeepEqual(local, LocalDefaults) {
-		t.Errorf("local = %+v, want %+v", local, LocalDefaults)
+	if !reflect.DeepEqual(local, config.LocalDefaults) {
+		t.Errorf("local = %+v, want %+v", local, config.LocalDefaults)
 	}
-	if !reflect.DeepEqual(upstream, UpstreamDefaults) {
-		t.Errorf("upstream = %+v, want %+v", upstream, UpstreamDefaults)
+	if !reflect.DeepEqual(upstream, config.UpstreamDefaults) {
+		t.Errorf("upstream = %+v, want %+v", upstream, config.UpstreamDefaults)
 	}
 	if len(warns) != 0 {
 		t.Errorf("unexpected warnings: %v", warns)
@@ -60,7 +62,7 @@ func TestLoadDefaults_NoFilesNoEnv(t *testing.T) {
 func TestLoad_FilePort4000(t *testing.T) {
 	localPath, upstreamPath := testPaths(t)
 	writeFile(t, localPath, `{"port":4000}`)
-	local, upstream, _ := loadWithWarns(t, LoadOptions{
+	local, upstream, _ := loadWithWarns(t, config.LoadOptions{
 		LocalPath:    localPath,
 		UpstreamPath: upstreamPath,
 		Env:          map[string]string{},
@@ -86,8 +88,8 @@ func TestLoad_FilePort4000(t *testing.T) {
 	if local.HeartbeatIntervalMs != 5000 {
 		t.Errorf("heartbeatIntervalMs = %d, want 5000", local.HeartbeatIntervalMs)
 	}
-	if !reflect.DeepEqual(upstream, UpstreamDefaults) {
-		t.Errorf("upstream = %+v, want %+v", upstream, UpstreamDefaults)
+	if !reflect.DeepEqual(upstream, config.UpstreamDefaults) {
+		t.Errorf("upstream = %+v, want %+v", upstream, config.UpstreamDefaults)
 	}
 }
 
@@ -95,7 +97,7 @@ func TestLoad_FilePort4000(t *testing.T) {
 func TestLoad_EnvPortBeatsFile(t *testing.T) {
 	localPath, _ := testPaths(t)
 	writeFile(t, localPath, `{"port":4000,"apiKey":"from-file"}`)
-	local, _, _ := loadWithWarns(t, LoadOptions{
+	local, _, _ := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"PORT": "5000"},
 	})
@@ -112,7 +114,7 @@ func TestLoad_EnvPortBeatsFile(t *testing.T) {
 func TestLoad_EnvApiKeyEmptyBeatsFile(t *testing.T) {
 	localPath, _ := testPaths(t)
 	writeFile(t, localPath, `{"apiKey":"x"}`)
-	local, _, _ := loadWithWarns(t, LoadOptions{
+	local, _, _ := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"API_KEY": ""},
 	})
@@ -124,7 +126,7 @@ func TestLoad_EnvApiKeyEmptyBeatsFile(t *testing.T) {
 // ⑤ env PORT="abc" → 3000 + console.warn 含字段名
 func TestLoad_EnvPortInvalidWarns(t *testing.T) {
 	localPath, _ := testPaths(t)
-	local, _, warns := loadWithWarns(t, LoadOptions{
+	local, _, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"PORT": "abc"},
 	})
@@ -144,7 +146,7 @@ func TestLoad_EnvPortInvalidWarns(t *testing.T) {
 func TestLoad_EnvPortEmptyUsesFile(t *testing.T) {
 	localPath, _ := testPaths(t)
 	writeFile(t, localPath, `{"port":5000}`)
-	local, _, warns := loadWithWarns(t, LoadOptions{
+	local, _, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"PORT": ""},
 	})
@@ -160,7 +162,7 @@ func TestLoad_EnvPortEmptyUsesFile(t *testing.T) {
 func TestLoad_FilePortInvalidStringWarns(t *testing.T) {
 	localPath, _ := testPaths(t)
 	writeFile(t, localPath, `{"port":"abc"}`)
-	local, _, warns := loadWithWarns(t, LoadOptions{
+	local, _, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{},
 	})
@@ -179,7 +181,7 @@ func TestLoad_FilePortInvalidStringWarns(t *testing.T) {
 // ⑦a idleTimeout env 300 → 300（Go 版无 0-255 钳制，原样使用）
 func TestLoad_IdleTimeoutNoUpperClamp(t *testing.T) {
 	localPath, _ := testPaths(t)
-	local, _, warns := loadWithWarns(t, LoadOptions{
+	local, _, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"IDLE_TIMEOUT_SECONDS": "300"},
 	})
@@ -194,7 +196,7 @@ func TestLoad_IdleTimeoutNoUpperClamp(t *testing.T) {
 // ⑦b idleTimeout env 255 → 255 无告警
 func TestLoad_IdleTimeoutNoClamp(t *testing.T) {
 	localPath, _ := testPaths(t)
-	local, _, warns := loadWithWarns(t, LoadOptions{
+	local, _, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"IDLE_TIMEOUT_SECONDS": "255"},
 	})
@@ -209,7 +211,7 @@ func TestLoad_IdleTimeoutNoClamp(t *testing.T) {
 // ⑦c idleTimeout env -1 → -1（负值原样保留，服务端按 0 禁用处理）
 func TestLoad_IdleTimeoutNegativeAllowed(t *testing.T) {
 	localPath, _ := testPaths(t)
-	local, _, warns := loadWithWarns(t, LoadOptions{
+	local, _, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"IDLE_TIMEOUT_SECONDS": "-1"},
 	})
@@ -224,16 +226,16 @@ func TestLoad_IdleTimeoutNegativeAllowed(t *testing.T) {
 // ⑧ 路径不存在 → 默认值
 func TestLoad_MissingPathsDefaults(t *testing.T) {
 	dir := t.TempDir()
-	local, upstream, warns := loadWithWarns(t, LoadOptions{
+	local, upstream, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath:    filepath.Join(dir, "missing-config.json"),
 		UpstreamPath: filepath.Join(dir, "missing-upstream.json"),
 		Env:          map[string]string{},
 	})
-	if !reflect.DeepEqual(local, LocalDefaults) {
-		t.Errorf("local = %+v, want %+v", local, LocalDefaults)
+	if !reflect.DeepEqual(local, config.LocalDefaults) {
+		t.Errorf("local = %+v, want %+v", local, config.LocalDefaults)
 	}
-	if !reflect.DeepEqual(upstream, UpstreamDefaults) {
-		t.Errorf("upstream = %+v, want %+v", upstream, UpstreamDefaults)
+	if !reflect.DeepEqual(upstream, config.UpstreamDefaults) {
+		t.Errorf("upstream = %+v, want %+v", upstream, config.UpstreamDefaults)
 	}
 	if len(warns) != 0 {
 		t.Errorf("unexpected warnings: %v", warns)
@@ -244,7 +246,7 @@ func TestLoad_MissingPathsDefaults(t *testing.T) {
 func TestLoad_InvalidJSONError(t *testing.T) {
 	localPath, _ := testPaths(t)
 	writeFile(t, localPath, "{bad")
-	_, _, err := LoadConfig(LoadOptions{
+	_, _, err := config.LoadConfig(config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{},
 	})
@@ -264,7 +266,7 @@ func TestLoad_InvalidJSONError(t *testing.T) {
 func TestLoad_BothInvalidSingleWarn(t *testing.T) {
 	localPath, _ := testPaths(t)
 	writeFile(t, localPath, `{"port":"xyz"}`)
-	local, _, warns := loadWithWarns(t, LoadOptions{
+	local, _, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"PORT": "abc"},
 	})
@@ -284,7 +286,7 @@ func TestLoad_BothInvalidSingleWarn(t *testing.T) {
 func TestLoad_EnvPortInvalidBeatsFile(t *testing.T) {
 	localPath, _ := testPaths(t)
 	writeFile(t, localPath, `{"port":5000}`)
-	local, _, warns := loadWithWarns(t, LoadOptions{
+	local, _, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"PORT": "abc"},
 	})
@@ -302,16 +304,16 @@ func TestLoad_EnvPortInvalidBeatsFile(t *testing.T) {
 // ⑪ localPath 指向目录（EISDIR）→ 静默跳过不抛
 func TestLoad_LocalPathIsDirDefaults(t *testing.T) {
 	dir := t.TempDir()
-	local, upstream, warns := loadWithWarns(t, LoadOptions{
+	local, upstream, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath:    dir,
 		UpstreamPath: filepath.Join(dir, "upstream.json"),
 		Env:          map[string]string{},
 	})
-	if !reflect.DeepEqual(local, LocalDefaults) {
-		t.Errorf("local = %+v, want %+v", local, LocalDefaults)
+	if !reflect.DeepEqual(local, config.LocalDefaults) {
+		t.Errorf("local = %+v, want %+v", local, config.LocalDefaults)
 	}
-	if !reflect.DeepEqual(upstream, UpstreamDefaults) {
-		t.Errorf("upstream = %+v, want %+v", upstream, UpstreamDefaults)
+	if !reflect.DeepEqual(upstream, config.UpstreamDefaults) {
+		t.Errorf("upstream = %+v, want %+v", upstream, config.UpstreamDefaults)
 	}
 	if len(warns) != 0 {
 		t.Errorf("unexpected warnings: %v", warns)
@@ -322,7 +324,7 @@ func TestLoad_LocalPathIsDirDefaults(t *testing.T) {
 func TestLoad_NullValuesCountAsMissing(t *testing.T) {
 	localPath, _ := testPaths(t)
 	writeFile(t, localPath, `{"port":null,"apiKey":null,"maxBodySizeMb":null}`)
-	local, _, warns := loadWithWarns(t, LoadOptions{
+	local, _, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{},
 	})
@@ -346,7 +348,7 @@ func TestLoad_ConfigReadBeforeUpstream(t *testing.T) {
 	localPath, upstreamPath := testPaths(t)
 	writeFile(t, localPath, "{bad")
 	writeFile(t, upstreamPath, "{also-bad")
-	_, _, err := LoadConfig(LoadOptions{
+	_, _, err := config.LoadConfig(config.LoadOptions{
 		LocalPath:    localPath,
 		UpstreamPath: upstreamPath,
 		Env:          map[string]string{},
@@ -366,7 +368,7 @@ func TestLoad_ConfigReadBeforeUpstream(t *testing.T) {
 // All numeric env fields must parse from strings with fallback.
 func TestLoad_EnvNumericFields(t *testing.T) {
 	localPath, _ := testPaths(t)
-	local, _, warns := loadWithWarns(t, LoadOptions{
+	local, _, warns := loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env: map[string]string{
 			"MAX_BODY_SIZE_MB":      "200",
@@ -388,7 +390,7 @@ func TestLoad_EnvNumericFields(t *testing.T) {
 	}
 
 	// Invalid numeric env values fall back with a warning naming the field.
-	_, _, warns = loadWithWarns(t, LoadOptions{
+	_, _, warns = loadWithWarns(t, config.LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"MODELS_CACHE_TTL_MS": "abc"},
 	})

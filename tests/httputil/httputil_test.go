@@ -1,4 +1,4 @@
-package httputil
+package httputil_test
 
 import (
 	"io"
@@ -6,10 +6,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"opencode-ai-free-proxy-golang/internal/httputil"
 )
 
 func TestCORSHeaders(t *testing.T) {
-	h := CORSHeaders()
+	h := httputil.CORSHeaders()
 	if len(h) != 3 {
 		t.Fatalf("want exactly 3 keys, got %d: %v", len(h), h)
 	}
@@ -27,7 +29,7 @@ func TestCORSHeaders(t *testing.T) {
 
 func TestJSONResponseCreated(t *testing.T) {
 	rec := httptest.NewRecorder()
-	if err := JSONResponse(rec, http.StatusCreated, map[string]any{"a": 1}); err != nil {
+	if err := httputil.JSONResponse(rec, http.StatusCreated, map[string]any{"a": 1}); err != nil {
 		t.Fatal(err)
 	}
 	if rec.Code != http.StatusCreated {
@@ -56,7 +58,7 @@ func TestJSONResponseCreated(t *testing.T) {
 
 func TestJSONResponseDefaultStatus(t *testing.T) {
 	rec := httptest.NewRecorder()
-	if err := JSONResponse(rec, http.StatusOK, map[string]any{"a": 1}); err != nil {
+	if err := httputil.JSONResponse(rec, http.StatusOK, map[string]any{"a": 1}); err != nil {
 		t.Fatal(err)
 	}
 	if rec.Code != http.StatusOK {
@@ -66,7 +68,7 @@ func TestJSONResponseDefaultStatus(t *testing.T) {
 
 func TestReadBodyWithLimitUnderLimit(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://x", strings.NewReader("ab"))
-	buf, ok := ReadBodyWithLimit(req, 100)
+	buf, ok := httputil.ReadBodyWithLimit(req, 100)
 	if !ok {
 		t.Fatal("want ok=true")
 	}
@@ -92,7 +94,7 @@ func TestReadBodyWithLimitContentLengthAboveLimit(t *testing.T) {
 	cr := &countingReader{r: strings.NewReader(strings.Repeat("a", 101))}
 	req := httptest.NewRequest(http.MethodPost, "http://x", cr)
 	req.ContentLength = 101
-	buf, ok := ReadBodyWithLimit(req, 100)
+	buf, ok := httputil.ReadBodyWithLimit(req, 100)
 	if ok || buf != nil {
 		t.Fatalf("want (nil, false), got (%v, %v)", buf, ok)
 	}
@@ -110,7 +112,7 @@ func TestReadBodyWithLimitChunkedAcrossChunks(t *testing.T) {
 	)
 	req := httptest.NewRequest(http.MethodPost, "http://x", body)
 	req.ContentLength = -1
-	buf, ok := ReadBodyWithLimit(req, 100)
+	buf, ok := httputil.ReadBodyWithLimit(req, 100)
 	if ok || buf != nil {
 		t.Fatalf("want (nil, false), got (%v, %v)", buf, ok)
 	}
@@ -118,7 +120,7 @@ func TestReadBodyWithLimitChunkedAcrossChunks(t *testing.T) {
 
 func TestReadBodyWithLimitNoBody(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://x", nil)
-	buf, ok := ReadBodyWithLimit(req, 100)
+	buf, ok := httputil.ReadBodyWithLimit(req, 100)
 	if !ok {
 		t.Fatal("want ok=true")
 	}

@@ -1,10 +1,12 @@
-package models
+package models_test
 
 import (
 	"bytes"
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"opencode-ai-free-proxy-golang/internal/models"
 )
 
 // TestFilterFreeModelsKeepsOnlyFreeEntries verifies the happy path: only
@@ -17,7 +19,7 @@ func TestFilterFreeModelsKeepsOnlyFreeEntries(t *testing.T) {
 		`{"id":"claude-3-5-sonnet","object":"model"},` +
 		`{"id":"mimo-v2.5-free","object":"model"}]}`)
 
-	got := FilterFreeModels(input)
+	got := models.FilterFreeModels(input)
 
 	var parsed map[string]any
 	if err := json.Unmarshal(got, &parsed); err != nil {
@@ -40,7 +42,7 @@ func TestFilterFreeModelsKeepsOnlyFreeEntries(t *testing.T) {
 // returned byte-identical to the input.
 func TestFilterFreeModelsInvalidJSONPassthrough(t *testing.T) {
 	input := []byte("{bad json")
-	got := FilterFreeModels(input)
+	got := models.FilterFreeModels(input)
 	if !bytes.Equal(got, input) {
 		t.Errorf("invalid JSON must pass through byte-identical:\n got: %q\nwant: %q", got, input)
 	}
@@ -55,7 +57,7 @@ func TestFilterFreeModelsNonArrayDataPassthrough(t *testing.T) {
 		"data-null":    []byte(`{"data":null}`),
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := FilterFreeModels(input)
+			got := models.FilterFreeModels(input)
 			if !bytes.Equal(got, input) {
 				t.Errorf("non-array data must pass through byte-identical:\n got: %q\nwant: %q", got, input)
 			}
@@ -73,7 +75,7 @@ func TestFilterFreeModelsNonStringIDDropped(t *testing.T) {
 		`{"id":null},` +
 		`{"id":["x-free"]}]}`)
 
-	got := FilterFreeModels(input)
+	got := models.FilterFreeModels(input)
 
 	var parsed map[string]any
 	if err := json.Unmarshal(got, &parsed); err != nil {

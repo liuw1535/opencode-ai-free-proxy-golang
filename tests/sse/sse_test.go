@@ -1,4 +1,4 @@
-package sse
+package sse_test
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"opencode-ai-free-proxy-golang/internal/sse"
 )
 
 // channelReader is a blocking io.Reader backed by a channel: Read blocks
@@ -40,7 +42,7 @@ func runHeartbeat(ctx context.Context, src *channelReader) (*bytes.Buffer, <-cha
 		}
 	}
 	done := make(chan error, 1)
-	go func() { done <- Heartbeat(ctx, &buf, flush, src, 10*time.Millisecond) }()
+	go func() { done <- sse.Heartbeat(ctx, &buf, flush, src, 10*time.Millisecond) }()
 	return &buf, flushed, done
 }
 
@@ -86,13 +88,13 @@ func TestHeartbeatSilentSourcePings(t *testing.T) {
 	buf, flushed, done := runHeartbeat(ctx, src)
 
 	waitFlush(t, flushed)
-	if got, want := buf.String(), Ping; got != want {
+	if got, want := buf.String(), sse.Ping; got != want {
 		t.Fatalf("first write = %q, want exact PING %q", got, want)
 	}
 
 	// The loop must keep living on a silent source: a second ping must come.
 	waitFlush(t, flushed)
-	if got, want := buf.String(), Ping+Ping; got != want {
+	if got, want := buf.String(), sse.Ping+sse.Ping; got != want {
 		t.Fatalf("second write = %q, want TWO exact PINGs %q", got, want)
 	}
 
@@ -137,8 +139,8 @@ func TestHeartbeatDataBeforePing(t *testing.T) {
 	if !strings.HasPrefix(got, data) {
 		t.Fatalf("buffer = %q: DATA must precede any heartbeat", got)
 	}
-	if !strings.Contains(got, Ping) {
-		t.Fatalf("buffer = %q, want it to contain PING %q after DATA", got, Ping)
+	if !strings.Contains(got, sse.Ping) {
+		t.Fatalf("buffer = %q, want it to contain PING %q after DATA", got, sse.Ping)
 	}
 
 	cancel()

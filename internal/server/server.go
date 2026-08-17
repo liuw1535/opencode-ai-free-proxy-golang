@@ -77,6 +77,11 @@ func (s *Server) SetShuttingDown(b bool) {
 	s.shuttingDown.Store(b)
 }
 
+// CloseIdleConnections closes the underlying client's idle keep-alive connections.
+func (s *Server) CloseIdleConnections() {
+	s.client.CloseIdleConnections()
+}
+
 // ServeHTTP implements the strict routing order (D9):
 // 1. shutting down → 503, 2. OPTIONS → 204, 3. auth (401 before routing),
 // 4. GET /v1/models, 5. POST /v1/chat/completions, 6. everything else → 404.

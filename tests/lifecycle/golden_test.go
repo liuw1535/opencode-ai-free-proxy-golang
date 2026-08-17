@@ -1,4 +1,4 @@
-package lifecycle
+package lifecycle_test
 
 // Golden tests: expected strings are baked as literal constants, byte-exact.
 // Tests never read the source at runtime (D16 verbatim fidelity).
@@ -10,6 +10,8 @@ import (
 	"os"
 	"syscall"
 	"testing"
+
+	"opencode-ai-free-proxy-golang/internal/lifecycle"
 )
 
 // goldenHelpWithOccupants: PrintPortConflictHelp(8080, two occupants),
@@ -33,7 +35,7 @@ const (
 )
 
 func TestPrintPortConflictHelpGolden(t *testing.T) {
-	got := PrintPortConflictHelp(8080, []Occupant{
+	got := lifecycle.PrintPortConflictHelp(8080, []lifecycle.Occupant{
 		{PID: "123", Name: "node", Detail: "TCP 8080 (LISTEN)"},
 		{PID: "456", Name: "chrome", Detail: "TCP 8080 (LISTEN)"},
 	})
@@ -41,34 +43,34 @@ func TestPrintPortConflictHelpGolden(t *testing.T) {
 		t.Errorf("help with occupants mismatch:\n got: %q\nwant: %q", got, goldenHelpWithOccupants)
 	}
 
-	got = PrintPortConflictHelp(8080, nil)
+	got = lifecycle.PrintPortConflictHelp(8080, nil)
 	if got != goldenHelpEmpty {
 		t.Errorf("help with no occupants mismatch:\n got: %q\nwant: %q", got, goldenHelpEmpty)
 	}
 
-	got = PrintPortConflictHelp(8080, []Occupant{{PID: "999"}})
+	got = lifecycle.PrintPortConflictHelp(8080, []lifecycle.Occupant{{PID: "999"}})
 	if got != goldenHelpEmptyName {
 		t.Errorf("help with empty-name occupant mismatch:\n got: %q\nwant: %q", got, goldenHelpEmptyName)
 	}
 }
 
 func TestShutdownMessageConstantsGolden(t *testing.T) {
-	if ShutdownMessage != goldenShutdownMessage {
-		t.Errorf("ShutdownMessage = %q, want %q", ShutdownMessage, goldenShutdownMessage)
+	if lifecycle.ShutdownMessage != goldenShutdownMessage {
+		t.Errorf("ShutdownMessage = %q, want %q", lifecycle.ShutdownMessage, goldenShutdownMessage)
 	}
-	if AllConnectionsClosedMessage != goldenAllClosed {
-		t.Errorf("AllConnectionsClosedMessage = %q, want %q", AllConnectionsClosedMessage, goldenAllClosed)
+	if lifecycle.AllConnectionsClosedMessage != goldenAllClosed {
+		t.Errorf("AllConnectionsClosedMessage = %q, want %q", lifecycle.AllConnectionsClosedMessage, goldenAllClosed)
 	}
-	if ForceCloseTimeoutMessageFmt != goldenForceCloseTimeoutFmt {
-		t.Errorf("ForceCloseTimeoutMessageFmt = %q, want %q", ForceCloseTimeoutMessageFmt, goldenForceCloseTimeoutFmt)
+	if lifecycle.ForceCloseTimeoutMessageFmt != goldenForceCloseTimeoutFmt {
+		t.Errorf("ForceCloseTimeoutMessageFmt = %q, want %q", lifecycle.ForceCloseTimeoutMessageFmt, goldenForceCloseTimeoutFmt)
 	}
-	if ForceClosedMessage != goldenForceClosed {
-		t.Errorf("ForceClosedMessage = %q, want %q", ForceClosedMessage, goldenForceClosed)
+	if lifecycle.ForceClosedMessage != goldenForceClosed {
+		t.Errorf("ForceClosedMessage = %q, want %q", lifecycle.ForceClosedMessage, goldenForceClosed)
 	}
-	if ShutdownTimeoutMs != 10000 {
-		t.Errorf("ShutdownTimeoutMs = %d, want 10000", ShutdownTimeoutMs)
+	if lifecycle.ShutdownTimeoutMs != 10000 {
+		t.Errorf("ShutdownTimeoutMs = %d, want 10000", lifecycle.ShutdownTimeoutMs)
 	}
-	if got := fmt.Sprintf(ForceCloseTimeoutMessageFmt, ShutdownTimeoutMs); got != goldenForceCloseTimeout10000 {
+	if got := fmt.Sprintf(lifecycle.ForceCloseTimeoutMessageFmt, lifecycle.ShutdownTimeoutMs); got != goldenForceCloseTimeout10000 {
 		t.Errorf("interpolated timeout message = %q, want %q", got, goldenForceCloseTimeout10000)
 	}
 }
@@ -113,7 +115,7 @@ func TestIsPortConflict(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := IsPortConflict(tc.err); got != tc.want {
+			if got := lifecycle.IsPortConflict(tc.err); got != tc.want {
 				t.Errorf("IsPortConflict(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
@@ -135,7 +137,7 @@ func TestIsPermissionError(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := IsPermissionError(tc.err); got != tc.want {
+			if got := lifecycle.IsPermissionError(tc.err); got != tc.want {
 				t.Errorf("IsPermissionError(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
@@ -144,8 +146,8 @@ func TestIsPermissionError(t *testing.T) {
 
 func TestParseLsofOutput(t *testing.T) {
 	fixture := []byte("p123\ncnode\nnTCP *:8080 (LISTEN)\np456\ncchrome\nnTCP *:8080 (LISTEN)\np0\ncskip\nnTCP *:9999 (LISTEN)\nnTCP *:1 (LISTEN)\n")
-	got := parseLsofOutput(fixture)
-	want := []Occupant{
+	got := lifecycle.ParseLsofOutput(fixture)
+	want := []lifecycle.Occupant{
 		{PID: "123", Name: "node", Detail: "TCP *:8080 (LISTEN)"},
 		{PID: "456", Name: "chrome", Detail: "TCP *:8080 (LISTEN)"},
 	}
@@ -160,13 +162,13 @@ func TestParseLsofOutput(t *testing.T) {
 }
 
 func TestParseLsofOutputEmptyAndGarbage(t *testing.T) {
-	if got := parseLsofOutput(nil); len(got) != 0 {
+	if got := lifecycle.ParseLsofOutput(nil); len(got) != 0 {
 		t.Errorf("parseLsofOutput(nil) = %v, want empty", got)
 	}
-	if got := parseLsofOutput([]byte("garbage\nno prefixes\n")); len(got) != 0 {
+	if got := lifecycle.ParseLsofOutput([]byte("garbage\nno prefixes\n")); len(got) != 0 {
 		t.Errorf("parseLsofOutput(garbage) = %v, want empty", got)
 	}
-	if got := parseLsofOutput([]byte("p123\ncnode\n")); len(got) != 0 {
+	if got := lifecycle.ParseLsofOutput([]byte("p123\ncnode\n")); len(got) != 0 {
 		t.Errorf("parseLsofOutput(no n line) = %v, want empty", got)
 	}
 }
@@ -174,39 +176,39 @@ func TestParseLsofOutputEmptyAndGarbage(t *testing.T) {
 func TestParseLsofOutputDedup(t *testing.T) {
 	// lsof reports one entry per open file: same pid+name repeated.
 	fixture := []byte("p123\ncnode\nnTCP *:8080 (LISTEN)\np123\ncnode\nnTCP *:8080 (LISTEN)\np123\ncnode\nnTCP *:8081 (LISTEN)\np456\ncchrome\nnTCP *:8080 (LISTEN)\n")
-	got := dedupOccupants(parseLsofOutput(fixture))
+	got := lifecycle.DedupOccupants(lifecycle.ParseLsofOutput(fixture))
 	if len(got) != 2 {
 		t.Fatalf("dedup len = %d, want 2 (%v)", len(got), got)
 	}
-	if got[0] != (Occupant{PID: "123", Name: "node", Detail: "TCP *:8080 (LISTEN)"}) {
+	if got[0] != (lifecycle.Occupant{PID: "123", Name: "node", Detail: "TCP *:8080 (LISTEN)"}) {
 		t.Errorf("dedup[0] = %+v, want first occurrence kept", got[0])
 	}
-	if got[1] != (Occupant{PID: "456", Name: "chrome", Detail: "TCP *:8080 (LISTEN)"}) {
+	if got[1] != (lifecycle.Occupant{PID: "456", Name: "chrome", Detail: "TCP *:8080 (LISTEN)"}) {
 		t.Errorf("dedup[1] = %+v", got[1])
 	}
 }
 
 func TestParseFuserOutput(t *testing.T) {
-	if got := parseFuserOutput([]byte("8081 8082\n")); len(got) != 2 {
+	if got := lifecycle.ParseFuserOutput([]byte("8081 8082\n")); len(got) != 2 {
 		t.Errorf("parseFuserOutput basic = %v, want 2", got)
 	}
-	got := parseFuserOutput([]byte("  8080  8080  8081 \n"))
+	got := lifecycle.ParseFuserOutput([]byte("  8080  8080  8081 \n"))
 	if len(got) != 2 {
 		t.Errorf("parseFuserOutput dedup = %v, want 2", got)
 	}
-	if got := parseFuserOutput(nil); len(got) != 0 {
+	if got := lifecycle.ParseFuserOutput(nil); len(got) != 0 {
 		t.Errorf("parseFuserOutput(nil) = %v, want empty", got)
 	}
-	if got := parseFuserOutput([]byte("no digits here")); len(got) != 0 {
+	if got := lifecycle.ParseFuserOutput([]byte("no digits here")); len(got) != 0 {
 		t.Errorf("parseFuserOutput(no digits) = %v, want empty", got)
 	}
 }
 
 func TestDedupOccupantsEmpty(t *testing.T) {
-	if got := dedupOccupants(nil); len(got) != 0 {
+	if got := lifecycle.DedupOccupants(nil); len(got) != 0 {
 		t.Errorf("dedupOccupants(nil) = %v, want empty", got)
 	}
-	if got := dedupOccupants([]Occupant{}); len(got) != 0 {
+	if got := lifecycle.DedupOccupants([]lifecycle.Occupant{}); len(got) != 0 {
 		t.Errorf("dedupOccupants(empty) = %v, want empty", got)
 	}
 }
