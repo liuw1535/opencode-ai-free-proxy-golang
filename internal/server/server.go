@@ -1,6 +1,5 @@
 // Package server implements the proxy's HTTP routing and the GET /v1/models
-// handler with its filtered cache, mirroring src/server.ts and
-// src/api/models.ts byte-for-byte where applicable.
+// handler with its filtered cache, keeping wire responses byte-exact.
 package server
 
 import (
@@ -22,9 +21,9 @@ import (
 	"opencode-ai-free-proxy-golang/internal/upstream"
 )
 
-// errorDetail mirrors the source's object-literal key order:
-// message, then type, then code. Code is omitempty so the 404/502 payloads
-// (which have no code key in the source) stay byte-exact.
+// errorDetail keeps the fixed key order message, then type, then code.
+// Code is omitempty so the 404/502 payloads (which have no code key)
+// stay byte-exact.
 type errorDetail struct {
 	Message string `json:"message"`
 	Type    string `json:"type"`
@@ -63,8 +62,7 @@ type Server struct {
 }
 
 // NewServer builds a proxy server. The http.Client has a zero timeout and the
-// default Transport (DefaultTransport — decompression stays enabled on
-// purpose, matching the source's Bun fetch behavior).
+// default Transport; decompression stays enabled on purpose.
 func NewServer(local config.LocalConfig, upstream config.UpstreamConfig) *Server {
 	return &Server{
 		local:    local,
@@ -79,7 +77,7 @@ func (s *Server) SetShuttingDown(b bool) {
 	s.shuttingDown.Store(b)
 }
 
-// ServeHTTP implements the strict routing order of src/server.ts (D9):
+// ServeHTTP implements the strict routing order (D9):
 // 1. shutting down → 503, 2. OPTIONS → 204, 3. auth (401 before routing),
 // 4. GET /v1/models, 5. POST /v1/chat/completions, 6. everything else → 404.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -184,8 +182,8 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	writeModelsOK(w, filtered)
 }
 
-// serveModelsFailure is the shared degrade path (source catch block): serve
-// the stale cache if present, otherwise a 502 with the deterministic message.
+// serveModelsFailure is the shared degrade path: serve the stale cache if
+// present, otherwise a 502 with the deterministic message.
 func (s *Server) serveModelsFailure(w http.ResponseWriter, msg string) {
 	s.mu.Lock()
 	cached := s.cacheBody

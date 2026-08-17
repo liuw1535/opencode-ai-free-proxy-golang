@@ -1,7 +1,6 @@
 package config
 
 import (
-	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -177,22 +176,18 @@ func TestLoad_FilePortInvalidStringWarns(t *testing.T) {
 	}
 }
 
-// ⑦a idleTimeout env 300 → 255 + 钳制告警
-func TestLoad_IdleTimeoutClampHigh(t *testing.T) {
+// ⑦a idleTimeout env 300 → 300（Go 版无 0-255 钳制，原样使用）
+func TestLoad_IdleTimeoutNoUpperClamp(t *testing.T) {
 	localPath, _ := testPaths(t)
 	local, _, warns := loadWithWarns(t, LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"IDLE_TIMEOUT_SECONDS": "300"},
 	})
-	if local.IdleTimeoutSeconds != 255 {
-		t.Errorf("idleTimeoutSeconds = %d, want 255", local.IdleTimeoutSeconds)
+	if local.IdleTimeoutSeconds != 300 {
+		t.Errorf("idleTimeoutSeconds = %d, want 300", local.IdleTimeoutSeconds)
 	}
-	messages := strings.Join(warns, "\n")
-	if !strings.Contains(messages, "idleTimeoutSeconds=300") {
-		t.Errorf("warnings missing raw clamp value, got: %q", messages)
-	}
-	if !strings.Contains(messages, "已钳制为 255") {
-		t.Errorf("warnings missing clamped value, got: %q", messages)
+	if len(warns) != 0 {
+		t.Errorf("unexpected warnings: %v", warns)
 	}
 }
 
@@ -211,19 +206,18 @@ func TestLoad_IdleTimeoutNoClamp(t *testing.T) {
 	}
 }
 
-// ⑦c idleTimeout env -1 → 0 + 钳制告警
-func TestLoad_IdleTimeoutClampNegative(t *testing.T) {
+// ⑦c idleTimeout env -1 → -1（负值原样保留，服务端按 0 禁用处理）
+func TestLoad_IdleTimeoutNegativeAllowed(t *testing.T) {
 	localPath, _ := testPaths(t)
 	local, _, warns := loadWithWarns(t, LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{"IDLE_TIMEOUT_SECONDS": "-1"},
 	})
-	if local.IdleTimeoutSeconds != 0 {
-		t.Errorf("idleTimeoutSeconds = %d, want 0", local.IdleTimeoutSeconds)
+	if local.IdleTimeoutSeconds != -1 {
+		t.Errorf("idleTimeoutSeconds = %d, want -1", local.IdleTimeoutSeconds)
 	}
-	messages := strings.Join(warns, "\n")
-	if !strings.Contains(messages, "已钳制为 0") {
-		t.Errorf("warnings missing clamped value, got: %q", messages)
+	if len(warns) != 0 {
+		t.Errorf("unexpected warnings: %v", warns)
 	}
 }
 
@@ -266,7 +260,7 @@ func TestLoad_InvalidJSONError(t *testing.T) {
 	}
 }
 
-// ⑩ env 与文件均 NaN → 默认值 + 恰好一条 warn
+// ⑩ env 与文件均无法解析 → 默认值 + 恰好一条 warn
 func TestLoad_BothInvalidSingleWarn(t *testing.T) {
 	localPath, _ := testPaths(t)
 	writeFile(t, localPath, `{"port":"xyz"}`)
@@ -282,6 +276,26 @@ func TestLoad_BothInvalidSingleWarn(t *testing.T) {
 	}
 	if !strings.Contains(warns[0], "配置字段 port") {
 		t.Errorf("warning missing field name, got: %q", warns[0])
+	}
+}
+
+// ⑩b env PORT="abc" + 文件 5000 → 回退 3000 + 一条 warn（env 已显式设置但
+// 非法，不再下沉到文件值，避免掩盖笔误）
+func TestLoad_EnvPortInvalidBeatsFile(t *testing.T) {
+	localPath, _ := testPaths(t)
+	writeFile(t, localPath, `{"port":5000}`)
+	local, _, warns := loadWithWarns(t, LoadOptions{
+		LocalPath: localPath,
+		Env:       map[string]string{"PORT": "abc"},
+	})
+	if local.Port != 3000 {
+		t.Errorf("port = %d, want 3000", local.Port)
+	}
+	if len(warns) != 1 {
+		t.Fatalf("expected exactly 1 warning, got %d: %v", len(warns), warns)
+	}
+	if !strings.Contains(warns[0], "abc") {
+		t.Errorf("warning missing raw value, got: %q", warns[0])
 	}
 }
 
@@ -304,106 +318,25 @@ func TestLoad_LocalPathIsDirDefaults(t *testing.T) {
 	}
 }
 
-// jsNumber: table-driven lock of JS Number() coercion semantics.
-func TestJSNumber(t *testing.T) {
-	cases := []struct {
-		name string
-		in   any
-		want float64
-		ok   bool
-	}{
-		{"nil", nil, 0, true},
-		{"true", true, 1, true},
-		{"false", false, 0, true},
-		{"empty string", "", 0, true},
-		{"whitespace string", "  \t\n ", 0, true},
-		{"decimal string", "12.5", 12.5, true},
-		{"int string", "42", 42, true},
-		{"exponent string", "1e3", 1000, true},
-		{"hex lower", "0x10", 16, true},
-		{"hex upper", "0X1F", 31, true},
-		{"hex with e digit", "0x1e3", 483, true},
-		{"binary", "0b101", 5, true},
-		{"octal", "0o17", 15, true},
-		{"hex underscore between digits", "0x1_0", 16, true},
-		{"hex underscore at start", "0x_10", math.NaN(), false},
-		{"hex underscore trailing", "0x10_", math.NaN(), false},
-		{"hex empty", "0x", math.NaN(), false},
-		{"hex hex-float syntax is NaN in JS", "0x1p3", math.NaN(), false},
-		{"hex uint64 overflow", "0x10000000000000000", math.Pow(2, 64), true},
-		{"infinity", "Infinity", math.Inf(1), true},
-		{"plus infinity", "+Infinity", math.Inf(1), true},
-		{"minus infinity", "-Infinity", math.Inf(-1), true},
-		{"lowercase infinity is NaN", "infinity", math.NaN(), false},
-		{"nan spelled", "nan", math.NaN(), false},
-		{"overflow to infinity", "1e999", math.Inf(1), true},
-		{"underflow to zero", "1e-999", 0, true},
-		{"invalid", "abc", math.NaN(), false},
-		{"float64 passthrough", 42.5, 42.5, true},
-		{"single-element array", []any{"5"}, 5, true},
-		{"nested single-element array", []any{[]any{"7"}}, 7, true},
-		{"multi-element array", []any{"1", "2"}, math.NaN(), false},
-		{"empty array", []any{}, math.NaN(), false},
-		{"object", map[string]any{}, math.NaN(), false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := jsNumber(tc.in)
-			if ok != tc.ok {
-				t.Errorf("ok = %v, want %v", ok, tc.ok)
-			}
-			if !(got == tc.want || (math.IsNaN(got) && math.IsNaN(tc.want))) {
-				t.Errorf("got %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-// jsString: table-driven lock of JS String() coercion semantics.
-func TestJSString(t *testing.T) {
-	cases := []struct {
-		name string
-		in   any
-		want string
-	}{
-		{"nil", nil, "null"},
-		{"true", true, "true"},
-		{"false", false, "false"},
-		{"integral float", 300.0, "300"},
-		{"fractional float", 300.5, "300.5"},
-		{"zero", 0.0, "0"},
-		{"negative", -1.0, "-1"},
-		{"large exponent", 1e21, "1e+21"},
-		{"small exponent", 1e-7, "1e-7"},
-		{"string passthrough", "abc", "abc"},
-		{"empty string", "", ""},
-		{"string array", []any{"a", "b"}, "a,b"},
-		{"number array", []any{1.0, 2.0}, "1,2"},
-		{"empty array", []any{}, ""},
-		{"array with null", []any{"a", nil}, "a,null"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := jsString(tc.in); got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-// F12/F13 fidelity: JSON null is a defined value for both pickers.
-func TestLoad_NullPortAndNullApiKey(t *testing.T) {
+// JSON null 视为未设置：port 回退默认值 3000，apiKey 回退默认空串，无警告
+func TestLoad_NullValuesCountAsMissing(t *testing.T) {
 	localPath, _ := testPaths(t)
-	writeFile(t, localPath, `{"port":null,"apiKey":null}`)
-	local, _, _ := loadWithWarns(t, LoadOptions{
+	writeFile(t, localPath, `{"port":null,"apiKey":null,"maxBodySizeMb":null}`)
+	local, _, warns := loadWithWarns(t, LoadOptions{
 		LocalPath: localPath,
 		Env:       map[string]string{},
 	})
-	if local.Port != 0 {
-		t.Errorf("port = %d, want 0 (Number(null))", local.Port)
+	if local.Port != 3000 {
+		t.Errorf("port = %d, want 3000 (null counts as missing)", local.Port)
 	}
-	if local.ApiKey != "null" {
-		t.Errorf("apiKey = %q, want %q (String(null))", local.ApiKey, "null")
+	if local.ApiKey != "" {
+		t.Errorf("apiKey = %q, want empty (null counts as missing)", local.ApiKey)
+	}
+	if local.MaxBodySizeMb != 100 {
+		t.Errorf("maxBodySizeMb = %d, want 100 (null counts as missing)", local.MaxBodySizeMb)
+	}
+	if len(warns) != 0 {
+		t.Errorf("unexpected warnings: %v", warns)
 	}
 }
 
@@ -430,7 +363,7 @@ func TestLoad_ConfigReadBeforeUpstream(t *testing.T) {
 	}
 }
 
-// All numeric env fields must parse from strings with clamp/fallback.
+// All numeric env fields must parse from strings with fallback.
 func TestLoad_EnvNumericFields(t *testing.T) {
 	localPath, _ := testPaths(t)
 	local, _, warns := loadWithWarns(t, LoadOptions{
@@ -465,28 +398,5 @@ func TestLoad_EnvNumericFields(t *testing.T) {
 	}
 	if !strings.Contains(messages, "abc") {
 		t.Errorf("warnings missing raw value, got: %q", messages)
-	}
-}
-
-// clampIdleTimeoutSeconds: direct contract lock for [0,255] clamping.
-func TestClampIdleTimeoutSeconds(t *testing.T) {
-	clamp := func(raw float64) (int, []string) {
-		var warns []string
-		return clampIdleTimeoutSeconds(raw, func(m string) { warns = append(warns, m) }), warns
-	}
-	if got, warns := clamp(300); got != 255 || len(warns) != 1 ||
-		!strings.Contains(warns[0], "idleTimeoutSeconds=300") ||
-		!strings.Contains(warns[0], "已钳制为 255") {
-		t.Errorf("clamp(300) = %d, warns %v", got, warns)
-	}
-	if got, warns := clamp(255); got != 255 || len(warns) != 0 {
-		t.Errorf("clamp(255) = %d, warns %v", got, warns)
-	}
-	if got, warns := clamp(-1); got != 0 || len(warns) != 1 ||
-		!strings.Contains(warns[0], "已钳制为 0") {
-		t.Errorf("clamp(-1) = %d, warns %v", got, warns)
-	}
-	if got, warns := clamp(150); got != 150 || len(warns) != 0 {
-		t.Errorf("clamp(150) = %d, warns %v", got, warns)
 	}
 }

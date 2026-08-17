@@ -1,9 +1,7 @@
 package lifecycle
 
-// Golden tests: expected strings are baked as literal constants, byte-exact
-// from the TS source template literals (src/lifecycle/port-diagnostics.ts
-// lines 121-161 and shutdown.ts messages 25/31/37/49). Tests never read the
-// source at runtime (D16 verbatim fidelity).
+// Golden tests: expected strings are baked as literal constants, byte-exact.
+// Tests never read the source at runtime (D16 verbatim fidelity).
 
 import (
 	"errors"
@@ -15,18 +13,17 @@ import (
 )
 
 // goldenHelpWithOccupants: PrintPortConflictHelp(8080, two occupants),
-// unix branch. Ends with "\n\n" (last console.error("") of the source).
-const goldenHelpWithOccupants = "\n  端口 8080 已被占用，无法启动服务器。\n\n  占用进程：\n    PID 123 (node)  TCP 8080 (LISTEN)\n    PID 456 (chrome)  TCP 8080 (LISTEN)\n\n  解决办法（任选其一）：\n    1. 终止占用进程：    kill 123\n    2. 更换端口：修改 config.json 的 \"port\" 字段，或用环境变量覆盖：\n         PORT=8081 bun start\n    3. 若占用者是你之前启动的代理实例，先停掉它再重启本服务\n\n"
+// unix branch. Ends with "\n\n".
+const goldenHelpWithOccupants = "\n  端口 8080 已被占用，无法启动服务器。\n\n  占用进程：\n    PID 123 (node)  TCP 8080 (LISTEN)\n    PID 456 (chrome)  TCP 8080 (LISTEN)\n\n  解决办法（任选其一）：\n    1. 终止占用进程：    kill 123\n    2. 更换端口：修改 config.json 的 \"port\" 字段，或用环境变量覆盖：\n         PORT=8081 ./opencode-proxy\n    3. 若占用者是你之前启动的代理实例，先停掉它再重启本服务\n\n"
 
 // goldenHelpEmpty: PrintPortConflictHelp(8080, nil), unix fallback branch.
-const goldenHelpEmpty = "\n  端口 8080 已被占用，无法启动服务器。\n\n  未能自动检测到占用进程，可手动排查：\n    lsof -nP -iTCP:8080 -sTCP:LISTEN   # 或 ss -ltnp | grep :8080\n\n  解决办法：\n    1. 手动终止占用端口的进程；或\n    2. 更换端口：修改 config.json 的 \"port\" 字段，或用环境变量 PORT 覆盖，如\n         PORT=8081 bun start\n\n"
+const goldenHelpEmpty = "\n  端口 8080 已被占用，无法启动服务器。\n\n  未能自动检测到占用进程，可手动排查：\n    lsof -nP -iTCP:8080 -sTCP:LISTEN   # 或 ss -ltnp | grep :8080\n\n  解决办法：\n    1. 手动终止占用端口的进程；或\n    2. 更换端口：修改 config.json 的 \"port\" 字段，或用环境变量 PORT 覆盖，如\n         PORT=8081 ./opencode-proxy\n\n"
 
 // goldenHelpEmptyName: one occupant with empty Name/Detail locks the
 // `    PID 999  ` line shape (pid + no name + two spaces + empty detail).
-const goldenHelpEmptyName = "\n  端口 8080 已被占用，无法启动服务器。\n\n  占用进程：\n    PID 999  \n\n  解决办法（任选其一）：\n    1. 终止占用进程：    kill 999\n    2. 更换端口：修改 config.json 的 \"port\" 字段，或用环境变量覆盖：\n         PORT=8081 bun start\n    3. 若占用者是你之前启动的代理实例，先停掉它再重启本服务\n\n"
+const goldenHelpEmptyName = "\n  端口 8080 已被占用，无法启动服务器。\n\n  占用进程：\n    PID 999  \n\n  解决办法（任选其一）：\n    1. 终止占用进程：    kill 999\n    2. 更换端口：修改 config.json 的 \"port\" 字段，或用环境变量覆盖：\n         PORT=8081 ./opencode-proxy\n    3. 若占用者是你之前启动的代理实例，先停掉它再重启本服务\n\n"
 
-// Shutdown message constants byte-exact from shutdown.ts (the first keeps
-// the source's leading "\n").
+// Shutdown message constants byte-exact; the first keeps a leading "\n".
 const (
 	goldenShutdownMessage        = "\n[opencode-ai-free-proxy] 收到退出信号，正在优雅关闭…（等待进行中的请求完成）"
 	goldenAllClosed              = "[opencode-ai-free-proxy] 所有连接已关闭，进程退出"

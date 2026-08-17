@@ -1,12 +1,8 @@
 # opencode-ai-free-proxy-golang
 
-一个基于 **Go** 的本地 OpenAI 兼容代理服务器。它把标准 OpenAI 格式的 `/v1/chat/completions` 请求转发到 **opencode.ai 的 Zen 免费端点**，并精确模仿 opencode CLI 客户端的请求头，从而让任意 OpenAI 兼容客户端（CLI / IDE 插件等）免费用上 opencode 提供的 Claude、Gemini、GPT 系列模型。
+一个基于 **Go** 的本地 OpenAI 兼容代理服务器。它把标准 OpenAI 格式的 `/v1/chat/completions` 请求转发到 **opencode.ai 的 Zen 免费端点**，并精确模仿 opencode CLI 客户端的请求头，从而让任意 OpenAI 兼容客户端（CLI / IDE 插件等）免费用上 opencode 提供的带 `-free` 后缀的开源免费模型。
 
-本仓库为 opencode-ai-free-proxy（Bun + TypeScript）的 Go 移植版本，源项目见 `../opencode-ai-free-proxy`。
-
-## 特性
-
-- 纯 Go 标准库实现（`net/http`），零第三方依赖，可编译为静态单二进制，**模块化源码**：配置加载器 / 工具函数 / API 处理 / 生命周期分离
+## 特性- 纯 Go 标准库实现（`net/http`），零第三方依赖，可编译为静态单二进制，**模块化源码**：配置加载器 / 工具函数 / API 处理 / 生命周期分离
 - OpenAI 兼容 API：`/v1/chat/completions`（SSE 流式透传）、`/v1/models`（代理 + 过滤 + 缓存）
 - 精确伪造 opencode CLI 请求头（`user-agent`、`x-opencode-client`、`x-opencode-request/session`）
 - 可选本地 API Key 鉴权（未设置则完全开放）
@@ -49,7 +45,7 @@ CGO_ENABLED=0 go build -o opencode-proxy ./cmd/opencode-proxy
 | `apiKey` | `""` | 客户端鉴权 Key；**为空则不鉴权** |
 | `maxBodySizeMb` | `100` | 请求体大小上限（MB） |
 | `modelsCacheTtlMs` | `60000` | `/v1/models` 缓存时长（毫秒） |
-| `idleTimeoutSeconds` | `255` | 连接空闲超时（秒），`0` 表示禁用；**上限 255**（Bun 限制），超限会自动钳制 |
+| `idleTimeoutSeconds` | `255` | 连接空闲超时（秒），`0` 表示禁用 |
 | `heartbeatIntervalMs` | `5000` | SSE 心跳间隔（毫秒），`0` 表示禁用；心跳可保持长空闲连接不被代理/防火墙断开 |
 
 ### 上游配置 `upstream.json`
@@ -114,14 +110,14 @@ API Key:   （留空，或填 config.json 中设置的 apiKey）
 └── scripts/smoke.sh                  # 冒烟测试（构建 + 启动 + HTTP 断言 + 优雅关闭/端口冲突）
 ```
 
-## 与原 Bun 版本差异
+## 行为说明
 
-- 端口冲突提示中的 `PORT=<n> bun start` 行仅对原 Bun 项目有效，Go 版请改用 `PORT=<n> ./opencode-proxy`
-- 网络层错误文本为 Go 原生（如 `dial tcp ...`），而非 Bun 的 fetch 错误文本
-- 上游响应缺少 `content-type` 头时，Go 可能自动嗅探补上该头（原 Bun 版本不会）
+- 端口冲突时，提示会给出可用的替代端口：`PORT=<n> ./opencode-proxy`
+- 网络层错误文本为 Go 原生（如 `dial tcp ...`）
+- 上游响应缺少 `content-type` 头时，代理可能自动嗅探补上该头
 - 系统无 `lsof`/`fuser` 时，端口占用检测自动降级为「未能自动检测到占用进程」
 
 ## 注意事项
 
 - 代理会伪造 opencode CLI 的请求头以通过 Zen 端点的识别，请合理使用、遵守 opencode 的服务条款
-- 长请求默认启用 SSE 心跳（`heartbeatIntervalMs`，5 秒）防止空闲超时；`idleTimeoutSeconds` 默认 255 秒（Bun 上限），若仍遇到响应中断可调大心跳频率或禁用心跳/空闲超时（设为 `0`）
+- 长请求默认启用 SSE 心跳（`heartbeatIntervalMs`，5 秒）防止空闲超时；`idleTimeoutSeconds` 默认 255 秒，若仍遇到响应中断可调大心跳频率或禁用心跳/空闲超时（设为 `0`）

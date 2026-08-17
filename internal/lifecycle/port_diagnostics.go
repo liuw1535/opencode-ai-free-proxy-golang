@@ -11,8 +11,7 @@ import (
 	"syscall"
 )
 
-// Occupant is a process found to be listening on a conflicting port,
-// mirroring the source's PortOccupant interface.
+// Occupant is a process found to be listening on a conflicting port.
 type Occupant struct {
 	PID    string
 	Name   string
@@ -79,7 +78,7 @@ func parseLsofOutput(data []byte) []Occupant {
 }
 
 // parseFuserOutput parses `fuser <port>/tcp` output: all digit sequences are
-// PIDs. Deduplicated like the source's Set. Pure function for unit tests.
+// PIDs, deduplicated. Pure function for unit tests.
 func parseFuserOutput(data []byte) []Occupant {
 	seen := make(map[string]bool)
 	var occupants []Occupant
@@ -176,10 +175,8 @@ func windowsProcessName(pid string) string {
 }
 
 // PrintPortConflictHelp renders the actionable message shown when the
-// configured port is already in use. The copy is byte-identical to the
-// source's template literal output (D16: the `PORT=… bun start` line stays
-// verbatim; the platform-dependent kill/taskkill and lsof/netstat hints use
-// runtime.GOOS like the source's process.platform).
+// configured port is already in use. The platform-dependent
+// kill/taskkill and lsof/netstat hints use runtime.GOOS.
 func PrintPortConflictHelp(port int, occupants []Occupant) string {
 	var b strings.Builder
 	b.WriteString("\n")
@@ -203,7 +200,7 @@ func PrintPortConflictHelp(port int, occupants []Occupant) string {
 			fmt.Fprintf(&b, "    1. 终止占用进程：    kill %s\n", occupants[0].PID)
 		}
 		b.WriteString("    2. 更换端口：修改 config.json 的 \"port\" 字段，或用环境变量覆盖：\n")
-		fmt.Fprintf(&b, "         PORT=%d bun start\n", port+1)
+		fmt.Fprintf(&b, "         PORT=%d ./opencode-proxy\n", port+1)
 		b.WriteString("    3. 若占用者是你之前启动的代理实例，先停掉它再重启本服务\n")
 	} else {
 		b.WriteString("  未能自动检测到占用进程，可手动排查：\n")
@@ -216,7 +213,7 @@ func PrintPortConflictHelp(port int, occupants []Occupant) string {
 		b.WriteString("  解决办法：\n")
 		b.WriteString("    1. 手动终止占用端口的进程；或\n")
 		b.WriteString("    2. 更换端口：修改 config.json 的 \"port\" 字段，或用环境变量 PORT 覆盖，如\n")
-		fmt.Fprintf(&b, "         PORT=%d bun start\n", port+1)
+		fmt.Fprintf(&b, "         PORT=%d ./opencode-proxy\n", port+1)
 	}
 	b.WriteString("\n")
 	return b.String()

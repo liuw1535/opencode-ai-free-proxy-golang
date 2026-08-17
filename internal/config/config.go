@@ -1,6 +1,7 @@
 // Package config loads and merges the proxy configuration from
 // config.json / upstream.json with environment-variable overrides,
-// mirroring the original Bun/TypeScript loader behavior field-by-field.
+// applying the same field-by-field merge rules everywhere: environment
+// variables win over the JSON file, which wins over built-in defaults.
 package config
 
 // LocalConfig holds the local server settings, merged from
@@ -23,7 +24,7 @@ type UpstreamConfig struct {
 	ModelsUrl    string
 }
 
-// LocalDefaults mirrors LOCAL_DEFAULTS in the source loader.ts.
+// LocalDefaults holds the built-in defaults for the local server settings.
 var LocalDefaults = LocalConfig{
 	Port:                3000,
 	Host:                "0.0.0.0",
@@ -34,7 +35,7 @@ var LocalDefaults = LocalConfig{
 	HeartbeatIntervalMs: 5000,
 }
 
-// UpstreamDefaults mirrors UPSTREAM_DEFAULTS in the source loader.ts.
+// UpstreamDefaults holds the built-in defaults for the upstream endpoint settings.
 var UpstreamDefaults = UpstreamConfig{
 	ZenAuthToken: "public",
 	ChatUrl:      "https://opencode.ai/zen/v1/chat/completions",

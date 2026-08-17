@@ -10,11 +10,11 @@ import (
 // Ping is the exact heartbeat comment line written when no data has been
 // written for one interval. Per the SSE spec, comment lines (starting with
 // ':') are ignored by clients while their arrival still keeps the connection
-// alive. Must stay byte-identical to the source's ": ping\n\n".
+// alive. Must stay byte-identical to the expected heartbeat wire format.
 const Ping = ": ping\n\n"
 
 // Heartbeat wraps a raw upstream byte stream with periodic `: ping` comment
-// lines, mirroring src/api/sse.ts's withHeartbeat. All writes to dst happen
+// lines. All writes to dst happen
 // from a single goroutine (the main select loop), so dst is never written
 // concurrently (F2). Every write — data or ping — is followed by a flush()
 // call (F1). The ping time comparison uses write-event timestamps, not tick

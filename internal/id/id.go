@@ -2,8 +2,7 @@ package id
 
 import "crypto/rand"
 
-// alphabet is the 62-character base62 charset, in the same order as the
-// source repo's id.ts (digits, lowercase, uppercase).
+// alphabet is the 62-character base62 charset (digits, lowercase, uppercase).
 const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 // GenerateID returns prefix + "_" + 24 random base62 characters.

@@ -7,8 +7,8 @@ import (
 	"opencode-ai-free-proxy-golang/internal/httputil"
 )
 
-// errorDetail mirrors the fixed key order of the 401 JSON payload:
-// message, then type, then code (matching the source's object literal).
+// errorDetail keeps the fixed key order of the 401 JSON payload:
+// message, then type, then code.
 type errorDetail struct {
 	Message string `json:"message"`
 	Type    string `json:"type"`
@@ -16,7 +16,7 @@ type errorDetail struct {
 }
 
 // errorBody is the exact 401 response body. The struct guarantees key order
-// so the marshalled bytes match the source byte for byte.
+// so the marshalled bytes are byte-exact.
 type errorBody struct {
 	Error errorDetail `json:"error"`
 }
@@ -28,7 +28,7 @@ func RequireAuth(w http.ResponseWriter, r *http.Request, apiKey string) bool {
 	if apiKey == "" {
 		return true
 	}
-	// Header.Get is case-insensitive, matching the source's header lookup.
+	// Header.Get is case-insensitive.
 	if r.Header.Get("Authorization") == "Bearer "+apiKey {
 		return true
 	}
